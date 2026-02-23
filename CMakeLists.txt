@@ -108,6 +108,7 @@ target_include_directories(lsqlite3 BEFORE PRIVATE
 target_compile_definitions(lsqlite3 PRIVATE 
   LUA_BUILD_AS_DLL
   LUA_LIB
+  _CRT_SECURE_NO_WARNINGS
   SQLITE_CORE
   LSQLITE_VERSION="${PROJECT_VERSION}"
 )
