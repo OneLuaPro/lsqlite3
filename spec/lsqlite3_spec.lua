@@ -175,9 +175,10 @@ describe("lsqlite3 with SQLean cross-check", function()
   end)
 
   it("should match file size between SQLean and LFS using random binary content", function()
-	local tmpdir = os.getenv("TEMP") or "."
+	local tmpdir = lfs.currentdir():gsub("\\", "/") .. "/lsqlite3_test_tmp"
+	lfs.mkdir(tmpdir)
 	local filename = "busted_size_test.tmp"
-	local fullpath = tmpdir .. "\\" .. filename
+	local fullpath = tmpdir .. "/" .. filename
     
 	-- Generate random length between 512 and 4096 bytes
 	local random_length = math.random(512, 4096)
@@ -211,6 +212,7 @@ describe("lsqlite3 with SQLean cross-check", function()
 
 	-- 4. Cleanup temporary file
 	os.remove(fullpath)
+	lfs.rmdir(tmpdir)
 
 	-- 5. Final assertions
 	assert.is_not_nil(sqlean_size, "SQLean failed to locate the file in the temp directory")
