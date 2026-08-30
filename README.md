@@ -2,9 +2,9 @@
 
 `lsqlite3` is a thin wrapper around the public domain **SQLite3** database engine. Most SQLite3 functions are accessible via an object-oriented interface to either database or SQL statement objects. This specific `lsqlite3` bundle is designed for [OneLuaPro](https://github.com/OneLuaPro) and provides a modernized, high-performance build of the SQLite3 Lua bindings, integrating cutting-edge extensions and security features. It currently comprises:
 
-- [LuaSQLite3](https://lua.sqlite.org/home/index) v0.9.6
-- [SQLite](https://www.sqlite.org/) v3.51.3
-- [SQLean](https://github.com/OneLuaPro/sqlean) v0.28.1
+- [LuaSQLite3](https://lua.sqlite.org/home/index) v0.9.7
+- [SQLite](https://www.sqlite.org/) v3.53.4
+- [SQLean](https://github.com/OneLuaPro/sqlean) v0.28.4
 
 ## Project Scope & Architecture
 

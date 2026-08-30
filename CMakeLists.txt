@@ -21,7 +21,7 @@
 # SOFTWARE.
 
 cmake_minimum_required(VERSION 3.31)
-project(lsqlite3 VERSION 0.9.6 LANGUAGES C)
+project(lsqlite3 VERSION 0.9.7 LANGUAGES C)
 
 # ------------------------------------------------------------------------------
 # Other settings
