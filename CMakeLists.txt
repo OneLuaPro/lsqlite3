@@ -87,16 +87,44 @@ FetchContent_MakeAvailable(lsqlite3_source)
 FetchContent_GetProperties(lsqlite3_source SOURCE_DIR LSQLITE3_DIR)
 
 # ------------------------------------------------------------------------------
+# Corrections for lsqlite3.c, see README.md. They are applied in this order to a
+# fresh copy, so changing them needs no new download. The copy also keeps the
+# compiler away from the older sqlite3.h next to the downloaded lsqlite3.c.
+set(LSQLITE3_PATCHES
+  01-crashes.patch
+)
+find_package(Git REQUIRED)
+set(PATCHED_DIR "${PROJECT_BINARY_DIR}/patched")
+file(MAKE_DIRECTORY "${PATCHED_DIR}")
+file(COPY_FILE "${LSQLITE3_DIR}/lsqlite3.c" "${PATCHED_DIR}/lsqlite3.c")
+foreach(PATCH_NAME IN LISTS LSQLITE3_PATCHES)
+  message(STATUS "Applying ${PATCH_NAME} ...")
+  # LF, even if git has checked out the patch with CRLF
+  configure_file("src/patches/${PATCH_NAME}" "${PATCHED_DIR}/${PATCH_NAME}"
+    @ONLY NEWLINE_STYLE LF)
+  file(SHA256 "${PATCHED_DIR}/lsqlite3.c" HASH_BEFORE)
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" apply --whitespace=nowarn "${PATCH_NAME}"
+    WORKING_DIRECTORY "${PATCHED_DIR}"
+    RESULT_VARIABLE PATCH_RESULT
+  )
+  # git skips files outside of the current directory without an error
+  file(SHA256 "${PATCHED_DIR}/lsqlite3.c" HASH_AFTER)
+  if(NOT PATCH_RESULT EQUAL 0 OR HASH_BEFORE STREQUAL HASH_AFTER)
+    message(FATAL_ERROR "${PATCH_NAME} does not apply to lsqlite3.c ${PROJECT_VERSION}.")
+  endif()
+endforeach()
+
+# ------------------------------------------------------------------------------
 # The Library Target
-# Build the DLL using our custom loader and the downloaded lsqlite3.c
+# Build the DLL using our custom loader and the patched lsqlite3.c
 add_library(lsqlite3 SHARED 
   src/sqlean_loader.c 
-  "${LSQLITE3_DIR}/lsqlite3.c"
+  "${PATCHED_DIR}/lsqlite3.c"
 )
 
 # ------------------------------------------------------------------------------
 # Include Directories
-# We use BEFORE to prioritize our new SQLite headers over the ones in LSQLITE3_DIR
 target_include_directories(lsqlite3 BEFORE PRIVATE
   src
   "${LIBLUA_INCLUDEDIR}" 
@@ -112,13 +140,13 @@ target_compile_definitions(lsqlite3 PRIVATE
   SQLITE_CORE
   LSQLITE_VERSION="${PROJECT_VERSION}"
 )
-set_source_files_properties("${LSQLITE3_DIR}/lsqlite3.c" PROPERTIES 
+set_source_files_properties("${PATCHED_DIR}/lsqlite3.c" PROPERTIES 
   COMPILE_DEFINITIONS "luaopen_lsqlite3=luaopen_lsqlite3_original"
 )
 if(MSVC)
   # Mutes warning C4005: "LUA_LIB": Macro-Redefinition in lsqlite3.c
   # as LUA_LIB is defined in lsqlite3.c for historical reasons
-  set_source_files_properties("${LSQLITE3_DIR}/lsqlite3.c" PROPERTIES 
+  set_source_files_properties("${PATCHED_DIR}/lsqlite3.c" PROPERTIES 
     COMPILE_FLAGS "/wd4005"
 )
 endif()

@@ -3,18 +3,37 @@
 `lsqlite3` is a thin wrapper around the public domain **SQLite3** database engine. Most SQLite3 functions are accessible via an object-oriented interface to either database or SQL statement objects. This specific `lsqlite3` bundle is designed for [OneLuaPro](https://github.com/OneLuaPro) and provides a modernized, high-performance build of the SQLite3 Lua bindings, integrating cutting-edge extensions and security features. It currently comprises:
 
 - [LuaSQLite3](https://lua.sqlite.org/home/index) v0.9.7
-- [SQLite](https://www.sqlite.org/) v3.53.4
+- [SQLite](https://www.sqlite.org/) v3.55.0
 - [SQLean](https://github.com/OneLuaPro/sqlean) v0.28.4
 
 ## Project Scope & Architecture
 
 - **Core Engine**: Rebuilt from the ground up using the latest LuaSQLite3 sources as a foundation, ensuring full compatibility with **Lua 5.5** and upwards.
 - **Modern SQLite**: Powered by most recent SQLite, offering the latest performance optimizations, security patches, and advanced SQL features.
-- **SQLean Integration**: Fully integrated with the SQLean ecosystem. Users have access to both standard SQLite commands and a vast extended standard library, including modules for Crypto, FileIO, Regexp**, **Fuzzy matching, and more.
+- **SQLean Integration**: Fully integrated with the SQLean ecosystem. Users have access to both standard SQLite commands and a vast extended standard library, including modules for Crypto, FileIO, Regexp, Fuzzy matching, and more.
 - **Thread-Safety**: Compiled with native thread-safety support, making it suitable for multi-threaded Lua environments and complex application architectures.
 - **Dual-Tier Testing**:
   - **Legacy Reliability**: Verified against the historical **lsqlite3 test bench** (porting 1,024 assertions to a modern environment) to ensure 100% backward compatibility.
   - **Modern Validation**: Includes a new [busted](https://github.com/OneLuaPro/busted) test suite specifically designed to verify extended SQLean functionality and cross-check it against native libraries such as [LuaFileSystem](https://github.com/OneLuaPro/luafilesystem) or [lua-openssl](https://github.com/OneLuaPro/lua-openssl).
+
+## Differences from Upstream
+
+`lsqlite3.c` is downloaded from [lua.sqlite.org](https://lua.sqlite.org/) while CMake configures the build, then the files in `src/patches` are applied to a copy of it. A new version of `lsqlite3.c` that no longer fits stops the build with an error.
+
+`01-crashes.patch` corrects errors that could crash the program (use of released memory):
+
+- Databases can be closed after empty statements or statements closed by `db:close_vm()` were collected.
+- Functions, collations and hooks work after the coroutine that has created them is gone.
+- The module can be loaded in several Lua states of a process, for example with `lanes`.
+- A backup is finished when its source or target is closed.
+- Database objects made with `sqlite3.open_ptr()` share the connection, the last one closes it. A function or hook only runs in the Lua state that has created it. In another state, a function gives the error `function was created by another Lua state`, a hook is not called, and a collation interrupts the statement.
+
+Inside a callback (function, collation or hook), these calls are now errors instead of a crash:
+
+- `db:close()` and `db:close_vm()` of the database that is running the callback
+- `stmt:step()`, `stmt:reset()` and `stmt:finalize()` of the statement that is running the callback, and all methods of a backup that is running it
+
+The tests are in `spec/lsqlite3_safety_spec.lua`.
 
 ## License
 
