@@ -18,7 +18,7 @@
 
 ## Differences from Upstream
 
-`lsqlite3.c` is downloaded from [lua.sqlite.org](https://lua.sqlite.org/) while CMake configures the build, then the files in `src/patches` are applied to a copy of it. A new version of `lsqlite3.c` that no longer fits stops the build with an error.
+`lsqlite3.c` is downloaded from [lua.sqlite.org](https://lua.sqlite.org/) while CMake configures the build, then the patches in `src/patches` are applied to a copy of it. A new version of `lsqlite3.c` that no longer fits stops the build with an error.
 
 `01-crashes.patch` corrects errors that could crash the program (use of released memory):
 
@@ -44,6 +44,12 @@ Inside a callback (function, collation or hook), these calls are now errors inst
 - `sqlite3.AUTH` is defined.
 
 The tests are in `spec/lsqlite3_safety_spec.lua` and `spec/lsqlite3_results_spec.lua`.
+
+## Documentation
+
+CMake makes `lsqlite3.html` with pandoc from `doc/oneluapro.md.in` (introduction for OneLuaPro) and `doc/lsqlite3.wiki` in the downloaded archive. `03-documentation.patch` corrects upstream's text: missing parameters, second names and constants, examples that did not run, and the changes listed above.
+
+The filter `doc/oneluapro.lua` removes the chapters on downloading and installing. It also compares the page with the function tables and constants in `lsqlite3.c`: a function that is not documented, a documented function that does not exist and a dead link stop the build. The style `doc/lsqlite3.css` is the one of `sqlean.html`.
 
 ## License
 

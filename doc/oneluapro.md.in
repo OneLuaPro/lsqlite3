@@ -1,0 +1,50 @@
+# lsqlite3 in OneLuaPro
+
+`lsqlite3` gives Lua access to [SQLite](https://www.sqlite.org/), a database engine that stores a complete database in one file. OneLuaPro contains version @PROJECT_VERSION@ of [LuaSQLite 3](https://lua.sqlite.org/) with SQLite @SQLITE_DOTTED_VERSION@. SQLite is a part of the module, there is nothing to download, to install or to configure.
+
+```lua
+local sqlite3 = require "lsqlite3"
+
+local db = assert(sqlite3.open_memory())   -- or sqlite3.open("file.db")
+db:exec [[
+   CREATE TABLE city (name TEXT, height INTEGER);
+   INSERT INTO city VALUES ('Hamburg', 6), ('Berlin', 34), ('München', 519);
+]]
+
+for row in db:nrows("SELECT * FROM city WHERE height > ?", 10) do
+   print(row.name, row.height)   --> Berlin 34, München 519
+end
+
+db:close()
+```
+
+The folder `examples` next to this page contains more examples. The chapters below describe the functions of the module. For the SQL language, see the [documentation of SQLite](https://www.sqlite.org/lang.html).
+
+## Extensions
+
+Every new database connection has the functions of [sqlean](../sqlean/sqlean.html): statistics, regular expressions, text, files, cryptography and more. They need no `db:load_extension()`.
+
+```lua
+local sqlite3 = require "lsqlite3"
+local db = assert(sqlite3.open_memory())
+for median in db:urows("SELECT stats_median(value) FROM stats_seq(1, 99)") do
+   print(median)   --> 50.0
+end
+db:close()
+```
+
+sqlean also changes `lower()`, `upper()`, `LIKE` and the collation `NOCASE`, see [Differences to standard SQLite](../sqlean/sqlean.html#sqlean-in-oneluapro-differences-to-standard-sqlite).
+
+## Differences to LuaSQLite 3
+
+OneLuaPro corrects some errors of LuaSQLite 3 @PROJECT_VERSION@. Scripts that also run with a module from another source should not rely on this:
+
+- [db:rows()](#db_rows), [db:nrows()](#db_nrows) and [db:urows()](#db_urows) bind all values of a table with parameters. The original module only binds the first one, the others are NULL.
+- These loops finalize their statement when they end with `break` or an error, and a statement can be a variable with `<close>`, see [db:prepare()](#db_prepare).
+- Closing the database or the running statement in a [callback](#callbacks) is an error. It can crash the original module.
+- All handles of [sqlite3.open_ptr()](#sqlite3_open_ptr) share the connection.
+- [context:result()](#context_result) accepts booleans, [context:result_int()](#context_result_int) returns all 64 bits.
+- [db:create_collation()](#db_create_collation) raises an error if SQLite refuses the collation, and an error in a collation interrupts the statement.
+- `sqlite3.AUTH` is defined.
+
+`sqlite3.temp_directory()` does not exist on Windows.

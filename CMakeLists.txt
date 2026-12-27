@@ -87,34 +87,38 @@ FetchContent_MakeAvailable(lsqlite3_source)
 FetchContent_GetProperties(lsqlite3_source SOURCE_DIR LSQLITE3_DIR)
 
 # ------------------------------------------------------------------------------
-# Corrections for lsqlite3.c, see README.md. They are applied in this order to a
-# fresh copy, so changing them needs no new download. The copy also keeps the
-# compiler away from the older sqlite3.h next to the downloaded lsqlite3.c.
-set(LSQLITE3_PATCHES
-  01-crashes.patch
-  02-results.patch
-)
+# Corrections for lsqlite3.c and its documentation, see README.md. They are
+# applied in this order to fresh copies, so changing them needs no new download.
+# The copy also keeps the compiler away from the older sqlite3.h next to the
+# downloaded lsqlite3.c.
 find_package(Git REQUIRED)
 set(PATCHED_DIR "${PROJECT_BINARY_DIR}/patched")
 file(MAKE_DIRECTORY "${PATCHED_DIR}")
 file(COPY_FILE "${LSQLITE3_DIR}/lsqlite3.c" "${PATCHED_DIR}/lsqlite3.c")
-foreach(PATCH_NAME IN LISTS LSQLITE3_PATCHES)
+file(COPY_FILE "${LSQLITE3_DIR}/doc/lsqlite3.wiki" "${PATCHED_DIR}/lsqlite3.wiki")
+
+function(apply_patch PATCH_NAME FILE_NAME)
   message(STATUS "Applying ${PATCH_NAME} ...")
   # LF, even if git has checked out the patch with CRLF
   configure_file("src/patches/${PATCH_NAME}" "${PATCHED_DIR}/${PATCH_NAME}"
     @ONLY NEWLINE_STYLE LF)
-  file(SHA256 "${PATCHED_DIR}/lsqlite3.c" HASH_BEFORE)
+  file(SHA256 "${PATCHED_DIR}/${FILE_NAME}" HASH_BEFORE)
   execute_process(
     COMMAND "${GIT_EXECUTABLE}" apply --whitespace=nowarn "${PATCH_NAME}"
     WORKING_DIRECTORY "${PATCHED_DIR}"
     RESULT_VARIABLE PATCH_RESULT
   )
   # git skips files outside of the current directory without an error
-  file(SHA256 "${PATCHED_DIR}/lsqlite3.c" HASH_AFTER)
+  file(SHA256 "${PATCHED_DIR}/${FILE_NAME}" HASH_AFTER)
   if(NOT PATCH_RESULT EQUAL 0 OR HASH_BEFORE STREQUAL HASH_AFTER)
-    message(FATAL_ERROR "${PATCH_NAME} does not apply to lsqlite3.c ${PROJECT_VERSION}.")
+    message(FATAL_ERROR
+      "${PATCH_NAME} does not apply to ${FILE_NAME} ${PROJECT_VERSION}.")
   endif()
-endforeach()
+endfunction()
+
+apply_patch(01-crashes.patch lsqlite3.c)
+apply_patch(02-results.patch lsqlite3.c)
+apply_patch(03-documentation.patch lsqlite3.wiki)
 
 # ------------------------------------------------------------------------------
 # The Library Target
@@ -168,9 +172,40 @@ set_target_properties(lsqlite3 PROPERTIES
 )
 
 # ------------------------------------------------------------------------------
+# Documentation (Pandoc)
+# lsqlite3.html = introduction for OneLuaPro + upstream's documentation. The
+# filter doc/oneluapro.lua adapts it and compares it with lsqlite3.c.
+find_program(PANDOC_EXECUTABLE pandoc DOC "Path to pandoc executable")
+if(NOT PANDOC_EXECUTABLE)
+  message(FATAL_ERROR "Pandoc not found, it is needed to create lsqlite3.html.")
+endif()
+file(STRINGS "${SQLEAN_DIR}/include/sqlite3.h" SQLITE_DOTTED_VERSION
+  REGEX "^#define SQLITE_VERSION " LIMIT_COUNT 1)
+string(REGEX REPLACE "^[^\"]*\"([^\"]*)\".*$" "\\1"
+  SQLITE_DOTTED_VERSION "${SQLITE_DOTTED_VERSION}")
+set(DOC_INTRO "${PROJECT_BINARY_DIR}/oneluapro.md")
+configure_file(doc/oneluapro.md.in "${DOC_INTRO}" @ONLY)
+set(LSQLITE3_HTML "${PROJECT_BINARY_DIR}/lsqlite3.html")
+add_custom_command(
+  OUTPUT "${LSQLITE3_HTML}"
+  COMMAND ${PANDOC_EXECUTABLE} "${PATCHED_DIR}/lsqlite3.wiki"
+  -f html -t html5 -s --metadata title=lsqlite3 --metadata lang=en
+  --metadata "intro=${DOC_INTRO}"
+  --metadata "source=${PATCHED_DIR}/lsqlite3.c"
+  --lua-filter doc/oneluapro.lua --toc --toc-depth=2
+  --embed-resources --css doc/lsqlite3.css -o "${LSQLITE3_HTML}"
+  DEPENDS "${DOC_INTRO}" "${PATCHED_DIR}/lsqlite3.wiki"
+  "${PATCHED_DIR}/lsqlite3.c" doc/oneluapro.lua doc/lsqlite3.css
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+  COMMENT "Converting lsqlite3.wiki to lsqlite3.html"
+  VERBATIM
+)
+add_custom_target(lsqlite3_doc ALL DEPENDS "${LSQLITE3_HTML}")
+
+# ------------------------------------------------------------------------------
 # Install
 install(TARGETS lsqlite3 RUNTIME DESTINATION ${INSTALL_TOP_CDIR})
-install(DIRECTORY doc/ DESTINATION ${INSTALL_DOCDIR})	# "/" omits leading dir
+install(FILES "${LSQLITE3_HTML}" DESTINATION ${INSTALL_DOCDIR})
 install(DIRECTORY examples DESTINATION ${INSTALL_DOCDIR})
 install(DIRECTORY spec DESTINATION ${INSTALL_DOCDIR}/test/busted)
-install(DIRECTORY test/ DESTINATION ${INSTALL_DOCDIR}/test/lunit)
+install(DIRECTORY test/ DESTINATION ${INSTALL_DOCDIR}/test/lunit)	# "/" omits leading dir
