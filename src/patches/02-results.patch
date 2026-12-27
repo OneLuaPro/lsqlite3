@@ -1,0 +1,342 @@
+--- a/lsqlite3.c
++++ b/lsqlite3.c
+@@ -26,6 +26,7 @@
+ * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                *
+ ************************************************************************/
+ 
++#include <limits.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <assert.h>
+@@ -163,6 +164,13 @@
+     sqlite3_mutex_leave(sqlite3_db_mutex(db->db));
+ }
+ 
++/* length of a string for SQLite functions with an int. If it does not fit, -1
++** lets SQLite read up to the final NUL and find out that it is too long. */
++static int int_strlen(lua_State *L, int index) {
++    size_t len = lua_strlen(L, index);
++    return len > INT_MAX ? -1 : (int)len;
++}
++
+ /* true if called by a Lua callback that SQLite is running for this database */
+ static int db_in_callback(sdb *db) {
+     int result;
+@@ -381,6 +389,16 @@
+     return 0;
+ }
+ 
++/* end of a loop with db:rows, or of a local variable with the attribute close */
++static int dbvm_close(lua_State *L) {
++    sdb_vm *svm = lsqlite_getvm(L, 1);
++    if (svm->vm != NULL) {
++        lsqlite_checkidlevm(L, 1);
++        cleanupvm(L, svm);
++    }
++    return 0;
++}
++
+ static int dbvm_step(lua_State *L) {
+     int result;
+     sdb_vm *svm = lsqlite_checkidlevm(L, 1);
+@@ -593,7 +611,7 @@
+ static int dbvm_bind_index(lua_State *L, sqlite3_stmt *vm, int index, int lindex) {
+     switch (lua_type(L, lindex)) {
+         case LUA_TSTRING:
+-            return sqlite3_bind_text(vm, index, lua_tostring(L, lindex), lua_strlen(L, lindex), SQLITE_TRANSIENT);
++            return sqlite3_bind_text64(vm, index, lua_tostring(L, lindex), lua_strlen(L, lindex), SQLITE_TRANSIENT, SQLITE_UTF8);
+         case LUA_TNUMBER:
+ #if LUA_VERSION_NUM > 502
+             if (lua_isinteger(L, lindex))
+@@ -643,9 +661,9 @@
+     sdb_vm *svm = lsqlite_checkvm(L, 1);
+     int index = luaL_checkint(L, 2);
+     const char *value = luaL_checkstring(L, 3);
+-    int len = lua_strlen(L, 3);
++    size_t len = lua_strlen(L, 3);
+ 
+-    lua_pushinteger(L, sqlite3_bind_blob(svm->vm, index, value, len, SQLITE_TRANSIENT));
++    lua_pushinteger(L, sqlite3_bind_blob64(svm->vm, index, value, len, SQLITE_TRANSIENT));
+     return 1;
+ }
+ 
+@@ -1003,14 +1021,17 @@
+             sqlite3_result_double(ctx->ctx, luaL_checknumber(L, 2));
+             break;
+         case LUA_TSTRING:
+-            sqlite3_result_text(ctx->ctx, luaL_checkstring(L, 2), lua_strlen(L, 2), SQLITE_TRANSIENT);
++            sqlite3_result_text64(ctx->ctx, luaL_checkstring(L, 2), lua_strlen(L, 2), SQLITE_TRANSIENT, SQLITE_UTF8);
++            break;
++        case LUA_TBOOLEAN: /* as in dbvm_bind_index */
++            sqlite3_result_int(ctx->ctx, lua_toboolean(L, 2) ? 1 : 0);
+             break;
+         case LUA_TNIL:
+         case LUA_TNONE:
+             sqlite3_result_null(ctx->ctx);
+             break;
+         default:
+-            luaL_error(L, "invalid result type %s", lua_typename(L, 2));
++            luaL_error(L, "invalid result type %s", luaL_typename(L, 2));
+             break;
+     }
+ 
+@@ -1020,8 +1041,8 @@
+ static int lcontext_result_blob(lua_State *L) {
+     lcontext *ctx = lsqlite_checkcontext(L, 1);
+     const char *blob = luaL_checkstring(L, 2);
+-    int size = lua_strlen(L, 2);
+-    sqlite3_result_blob(ctx->ctx, (const void*)blob, size, SQLITE_TRANSIENT);
++    size_t size = lua_strlen(L, 2);
++    sqlite3_result_blob64(ctx->ctx, (const void*)blob, size, SQLITE_TRANSIENT);
+     return 0;
+ }
+ 
+@@ -1035,15 +1056,13 @@
+ static int lcontext_result_error(lua_State *L) {
+     lcontext *ctx = lsqlite_checkcontext(L, 1);
+     const char *err = luaL_checkstring(L, 2);
+-    int size = lua_strlen(L, 2);
+-    sqlite3_result_error(ctx->ctx, err, size);
++    sqlite3_result_error(ctx->ctx, err, int_strlen(L, 2));
+     return 0;
+ }
+ 
+ static int lcontext_result_int(lua_State *L) {
+     lcontext *ctx = lsqlite_checkcontext(L, 1);
+-    int i = luaL_checkint(L, 2);
+-    sqlite3_result_int(ctx->ctx, i);
++    sqlite3_result_int64(ctx->ctx, luaL_checkinteger(L, 2));
+     return 0;
+ }
+ 
+@@ -1056,8 +1075,8 @@
+ static int lcontext_result_text(lua_State *L) {
+     lcontext *ctx = lsqlite_checkcontext(L, 1);
+     const char *text = luaL_checkstring(L, 2);
+-    int size = lua_strlen(L, 2);
+-    sqlite3_result_text(ctx->ctx, text, size, SQLITE_TRANSIENT);
++    size_t size = lua_strlen(L, 2);
++    sqlite3_result_text64(ctx->ctx, text, size, SQLITE_TRANSIENT, SQLITE_UTF8);
+     return 0;
+ }
+ 
+@@ -1159,6 +1178,28 @@
+ ** callback functions used when calling registered sql functions
+ */
+ 
++/* message for an error object, like lua.c does it */
++static int error_tostring(lua_State *L) {
++    if (!luaL_callmeta(L, 1, "__tostring") || lua_type(L, -1) != LUA_TSTRING)
++        lua_pushfstring(L, "(error object is a %s value)", luaL_typename(L, 1));
++    return 1;
++}
++
++/* Lets an SQL function fail with the error object on top of the stack. */
++static void db_function_error(sqlite3_context *context, sdb *db, lua_State *L) {
++    if (!lua_isstring(L, -1)) {
++        lua_pushcfunction(L, error_tostring);
++        lua_insert(L, -2);
++        db_pcall(db, L, 1, 1); /* __tostring can fail too */
++    }
++    if (lua_isstring(L, -1)) {
++        const char *errmsg = lua_tostring(L, -1);
++        sqlite3_result_error(context, errmsg, int_strlen(L, -1));
++    }
++    else
++        sqlite3_result_error(context, "error in error handling", -1);
++}
++
+ /* The connection is shared (open_ptr), and the function belongs to another Lua
+ ** universe: its values cannot be used here. */
+ static void db_foreign_function(sqlite3_context *context) {
+@@ -1213,9 +1254,7 @@
+     ctx->ctx = context;
+ 
+     if (db_pcall(func->db, L, argc + 1, 0)) {
+-        const char *errmsg = lua_tostring(L, -1);
+-        int size = lua_strlen(L, -1);
+-        sqlite3_result_error(context, errmsg, size);
++        db_function_error(context, func->db, L);
+     }
+ 
+     /* invalidate context */
+@@ -1259,7 +1298,7 @@
+     ctx->ctx = context;
+ 
+     if (db_pcall(func->db, L, 1, 0)) {
+-        sqlite3_result_error(context, lua_tostring(L, -1), -1);
++        db_function_error(context, func->db, L);
+     }
+ 
+     /* invalidate context */
+@@ -1375,7 +1414,13 @@
+     lua_rawgeti(L,LUA_REGISTRYINDEX,co->ref);
+     lua_pushlstring(L,p1,l1);
+     lua_pushlstring(L,p2,l2);
+-    if (db_pcall(co->db,L,2,1)==0) res=(int)lua_tonumber(L,-1);
++    if (db_pcall(co->db,L,2,1)==0) {
++        /* only the sign counts, a cast to int could change it */
++        lua_Number n=lua_tonumber(L,-1);
++        res=(n>0)-(n<0);
++    }
++    else /* do not go on with a wrong order */
++        sqlite3_interrupt(co->db->db);
+     lua_pop(L,1);
+     return res;
+ }
+@@ -1393,6 +1438,7 @@
+     const char *collname=luaL_checkstring(L,2);
+     scc *co=NULL;
+     lua_State *previous;
++    int result;
+     int (*collfunc)(scc *,int,const void *,int,const void *)=NULL;
+     lua_settop(L,3); /* default args to nil, and exclude extras */
+     if (lua_isfunction(L,3)) collfunc=collwrapper;
+@@ -1409,11 +1455,14 @@
+         else luaL_error(L,"create_collation: could not allocate callback");
+     }
+     previous=db_enter(db,L); /* calls collfree if there is an old one */
+-    sqlite3_create_collation_v2(db->db, collname, SQLITE_UTF8,
++    result=sqlite3_create_collation_v2(db->db, collname, SQLITE_UTF8,
+         (void *)co,
+         (int(*)(void*,int,const void*,int,const void*))collfunc,
+         (void(*)(void*))collfree);
++    if (result!=SQLITE_OK) collfree(co); /* SQLite does not do it then */
+     db_leave(db,previous);
++    if (result!=SQLITE_OK)
++        luaL_error(L,"create_collation: %s",sqlite3_errmsg(db->db));
+     return 0;
+ }
+ 
+@@ -2039,7 +2088,7 @@
+ 
+ #if LUA_VERSION_NUM > 502
+         if (lua_isinteger(L, -1))
+-            result = lua_tointeger(L, -1);
++            result = lua_tointeger(L, -1) != 0; /* can be more than an int */
+         else
+ #endif
+         if (lua_isnumber(L, -1))
+@@ -2097,7 +2146,7 @@
+ static int db_prepare(lua_State *L) {
+     sdb *db = lsqlite_checkdb(L, 1);
+     const char *sql = luaL_checkstring(L, 2);
+-    int sql_len = lua_strlen(L, 2);
++    int sql_len = int_strlen(L, 2);
+     const char *sqltail;
+     sdb_vm *svm;
+     lua_settop(L,2); /* db,sql is on top of stack for call to newvm */
+@@ -2206,12 +2255,22 @@
+     return dbvm_do_rows(L, db_next_row);
+ }
+ 
++/* raises an error if a parameter of db:rows could not be bound */
++static void check_bind_rows(lua_State *L, sdb_vm *svm, int result) {
++    if (result != SQLITE_OK) {
++        cleanupvm(L, svm);
++        lua_pushstring(L, sqlite3_errstr(result));
++        lua_error(L);
++    }
++}
++
+ static int db_do_rows(lua_State *L, int(*f)(lua_State *)) {
+     sdb *db = lsqlite_checkdb(L, 1);
+     const char *sql = luaL_checkstring(L, 2);
+     sdb_vm *svm;
+ 
+     int nargs = lua_gettop(L) - 2;
++    int nparams;
+     if (nargs > 0) {
+         lua_pushvalue(L, 1);
+         lua_pushvalue(L, 2);    /* copy db,sql on top of the stack for newvm */
+@@ -2231,25 +2290,17 @@
+         lua_replace(L, 1);
+         lua_remove(L, 2);  /* stack: vm, args.. */
+ 
++        nparams = sqlite3_bind_parameter_count(svm->vm);
+         if (nargs == 1 && lua_istable(L, 2)) {
+-            int result;
+-            if ((result = dbvm_bind_table_fields (L, 2, nargs, svm)) != SQLITE_OK) {
+-                lua_pushstring(L, sqlite3_errstr(result));
+-                cleanupvm(L, svm);
+-                lua_error(L);
+-            }
+-        } else if (nargs == sqlite3_bind_parameter_count(svm->vm)) {
+-            int result, i;
+-            for (i = 1; i <= nargs; i++) {
+-                if ((result = dbvm_bind_index(L, svm->vm, i, i + 1)) != SQLITE_OK) {
+-                    lua_pushstring(L, sqlite3_errstr(result));
+-                    cleanupvm(L, svm);
+-                    lua_error(L);
+-                }
+-            }
++            check_bind_rows(L, svm, dbvm_bind_table_fields (L, 2, nparams, svm));
++        } else if (nargs == nparams) {
++            int i;
++            for (i = 1; i <= nargs; i++)
++                check_bind_rows(L, svm, dbvm_bind_index(L, svm->vm, i, i + 1));
+         } else {
++            cleanupvm(L, svm);
+             luaL_error(L, "Required either %d parameters or a single table, got %d.",
+-                sqlite3_bind_parameter_count(svm->vm), nargs);
++                nparams, nargs);
+         }
+         lua_pop(L, nargs);
+         lua_pushvalue(L, 1);
+@@ -2257,7 +2308,14 @@
+ 
+     lua_pushcfunction(L, f);
+     lua_insert(L, -2);
++#if LUA_VERSION_NUM > 503
++    /* closing value: the statement ends with the loop, also after a break */
++    lua_pushnil(L);
++    lua_pushvalue(L, -2);
++    return 4;
++#else
+     return 2;
++#endif
+ }
+ 
+ static int db_rows(lua_State *L) {
+@@ -2366,10 +2424,13 @@
+ 
+ #ifndef _WIN32
+ static int lsqlite_temp_directory(lua_State *L) {
+-    const char *oldtemp = sqlite3_temp_directory;
++    int set = !lua_isnone(L, 1);
++    const char *temp = luaL_optstring(L, 1, NULL);
++
++    /* copy the old value before its memory is freed */
++    lua_pushstring(L, sqlite3_temp_directory);
+ 
+-    if (!lua_isnone(L, 1)) {
+-        const char *temp = luaL_optstring(L, 1, NULL);
++    if (set) {
+         if (sqlite3_temp_directory) {
+             sqlite3_free((char*)sqlite3_temp_directory);
+         }
+@@ -2380,7 +2441,6 @@
+             sqlite3_temp_directory = NULL;
+         }
+     }
+-    lua_pushstring(L, oldtemp);
+     return 1;
+ }
+ #endif
+@@ -2490,7 +2550,7 @@
+     SC(NOTFOUND)    SC(FULL)        SC(CANTOPEN)    SC(PROTOCOL)
+     SC(EMPTY)       SC(SCHEMA)      SC(TOOBIG)      SC(CONSTRAINT)
+     SC(MISMATCH)    SC(MISUSE)      SC(NOLFS)
+-    SC(FORMAT)      SC(NOTADB)
++    SC(FORMAT)      SC(NOTADB)      SC(AUTH)
+ 
+     /* sqlite_step specific return values */
+     SC(RANGE)       SC(ROW)         SC(DONE)
+@@ -2638,6 +2698,7 @@
+ 
+     {"__tostring",          dbvm_tostring           },
+     {"__gc",                dbvm_gc                 },
++    {"__close",             dbvm_close              },
+ 
+     { NULL, NULL }
+ };

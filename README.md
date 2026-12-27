@@ -33,7 +33,17 @@ Inside a callback (function, collation or hook), these calls are now errors inst
 - `db:close()` and `db:close_vm()` of the database that is running the callback
 - `stmt:step()`, `stmt:reset()` and `stmt:finalize()` of the statement that is running the callback, and all methods of a backup that is running it
 
-The tests are in `spec/lsqlite3_safety_spec.lua`.
+`02-results.patch` corrects values that were lost or changed without an error:
+
+- `db:rows()`, `db:nrows()` and `db:urows()` bind all values of a table with parameters, not only the first one: `db:rows("SELECT * FROM t WHERE a = ? AND b = ?", { 1, 2 })`. With names, use `:name` or `$name` in the statement and `{ name = value }`.
+- `ctx:result_int()` returns all 64 bits of an integer, `ctx:result()` accepts booleans (1 and 0).
+- Strings of more than 4 GiB were cut, now they give the SQLite error `string or blob too big`.
+- An error object that is not a string gives a message, from its `__tostring` metamethod if it has one.
+- An error in a collation interrupts the statement (`sqlite3.INTERRUPT`). `db:create_collation()` raises an error if SQLite refuses the collation.
+- The loop `for ... in db:rows(...)` (also `nrows` and `urows`) finalizes its statement when it ends with `break` or an error, so the table is not locked any longer. A variable `local stmt <close> = db:prepare(...)` is finalized at the end of its block.
+- `sqlite3.AUTH` is defined.
+
+The tests are in `spec/lsqlite3_safety_spec.lua` and `spec/lsqlite3_results_spec.lua`.
 
 ## License
 

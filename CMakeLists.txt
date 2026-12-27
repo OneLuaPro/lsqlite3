@@ -92,6 +92,7 @@ FetchContent_GetProperties(lsqlite3_source SOURCE_DIR LSQLITE3_DIR)
 # compiler away from the older sqlite3.h next to the downloaded lsqlite3.c.
 set(LSQLITE3_PATCHES
   01-crashes.patch
+  02-results.patch
 )
 find_package(Git REQUIRED)
 set(PATCHED_DIR "${PROJECT_BINARY_DIR}/patched")
